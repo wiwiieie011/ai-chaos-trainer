@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Chaos Trainer — тренажёр инцидентов</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            mono: ['"JetBrains Mono"', '"Fira Code"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+          },
+          colors: {
+            ink: {
+              900: '#0b0f14',
+              800: '#11161d',
+              700: '#161d26',
+              600: '#1e2732',
+              500: '#2a3441',
+            },
+            accent: '#22d3ee',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body { background: #0b0f14; color: #e5e7eb; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #11161d; }
+    ::-webkit-scrollbar-thumb { background: #2a3441; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3b4654; }
+
+    /* Мерцающий индикатор CRITICAL */
+    @keyframes pulse-red {
+      0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(239,68,68,0.7); }
+      50%      { opacity: .75; box-shadow: 0 0 0 8px rgba(239,68,68,0); }
+    }
+    .pulse-critical { animation: pulse-red 1.4s ease-in-out infinite; }
+
+    /* Плавное обновление health bar */
+    .health-bar { transition: width 600ms ease-out, background-color 400ms ease-out; }
+
+    /* Каретка в терминале */
+    .caret::after {
+      content: '▍';
+      animation: blink 1s steps(2, start) infinite;
+      color: #22d3ee;
+    }
+    @keyframes blink { to { visibility: hidden; } }
+
+    /* Стилизация редактора */
+    .editor-textarea {
+      caret-color: #22d3ee;
+      tab-size: 2;
+    }
+    .editor-textarea::selection { background: rgba(34, 211, 238, .3); }
+
+    /* Линии логов */
+    .log-line { font-variant-ligatures: none; }
+    .log-line.error { color: #fca5a5; }
+    .log-line.warn  { color: #fcd34d; }
+    .log-line.info  { color: #93c5fd; }
+    .log-line.debug { color: #9ca3af; }
+
+    /* Bubble чата */
+    .chat-msg { word-wrap: break-word; overflow-wrap: anywhere; }
+
+    /* Modal fade */
+    .modal-backdrop { background: rgba(0,0,0,0.72); backdrop-filter: blur(4px); }
+
+    /* Кнопки при загрузке */
+    .btn[disabled] { opacity: .55; cursor: not-allowed; }
+  </style>
+</head>
+<body class="min-h-screen font-sans antialiased">
+
+  <!-- ═══════════════════════════════════════════════════════════
+       HEADER (виден всегда)
+       ═══════════════════════════════════════════════════════════ -->
+  <header class="border-b border-ink-600 bg-ink-800/80 backdrop-blur sticky top-0 z-40">
+    <div class="max-w-[1600px] mx-auto flex items-center gap-4 px-6 py-3">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded bg-gradient-to-br from-accent to-blue-500 flex items-center justify-center font-bold text-ink-900">Ω</div>
+        <div>
+          <div class="text-sm font-semibold tracking-wide">AI CHAOS TRAINER</div>
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest">Production incident simulation</div>
+        </div>
+      </div>
+
+      <div class="flex-1"></div>
+
+      <label class="flex items-center gap-2 text-xs text-gray-400">
+        <span class="hidden sm:inline">User:</span>
+        <input id="user-name-input" type="text" placeholder="твоё имя"
+               class="bg-ink-700 border border-ink-500 rounded px-2 py-1 text-sm text-gray-100 focus:outline-none focus:border-accent w-40" />
+      </label>
+
+      <div id="header-status" class="text-xs text-gray-500 font-mono"></div>
+    </div>
+  </header>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       ЭКРАН 1: Выбор миссии
+       ═══════════════════════════════════════════════════════════ -->
+  <main id="screen-missions" class="max-w-[1600px] mx-auto px-6 py-8">
+    <div class="grid grid-cols-12 gap-6">
+
+      <!-- Левая колонка: список инцидентов -->
+      <section class="col-span-12 lg:col-span-8">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h1 class="text-2xl font-bold">Выбери инцидент</h1>
+            <p class="text-sm text-gray-500 mt-1">Реальные сбои из продакшена. Твоя задача — найти причину и починить.</p>
+          </div>
+          <button id="btn-open-generate"
+                  class="btn bg-accent hover:bg-cyan-400 text-ink-900 font-semibold rounded px-4 py-2 text-sm transition">
+            ✨ Сгенерировать новый инцидент
+          </button>
+        </div>
+
+        <div id="scenarios-list" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- карточки вставляются из JS -->
+        </div>
+
+        <div id="scenarios-loading" class="text-center text-gray-500 py-16 text-sm">
+          Загрузка сценариев<span class="caret"></span>
+        </div>
+        <div id="scenarios-empty" class="hidden text-center text-gray-500 py-16 text-sm">
+          Пока нет сценариев. Сгенерируй первый через ИИ.
+        </div>
+      </section>
+
+      <!-- Правая колонка: статистика -->
+      <aside class="col-span-12 lg:col-span-4">
+        <div class="bg-ink-800 border border-ink-600 rounded-lg p-5 sticky top-24">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-gray-300 uppercase tracking-widest">Мой прогресс</h2>
+            <button id="btn-refresh-stats" class="text-xs text-gray-500 hover:text-accent">↻</button>
+          </div>
+
+          <div id="stats-body" class="space-y-4">
+            <div class="grid grid-cols-3 gap-3">
+              <div class="bg-ink-700 rounded p-3 text-center">
+                <div id="stat-total" class="text-2xl font-bold text-gray-100">—</div>
+                <div class="text-[10px] text-gray-500 uppercase tracking-widest mt-1">попыток</div>
+              </div>
+              <div class="bg-ink-700 rounded p-3 text-center">
+                <div id="stat-solved" class="text-2xl font-bold text-emerald-400">—</div>
+                <div class="text-[10px] text-gray-500 uppercase tracking-widest mt-1">решено</div>
+              </div>
+              <div class="bg-ink-700 rounded p-3 text-center">
+                <div id="stat-avg" class="text-2xl font-bold text-cyan-400">—</div>
+                <div class="text-[10px] text-gray-500 uppercase tracking-widest mt-1">ср. балл</div>
+              </div>
+            </div>
+
+            <div id="stat-by-category" class="space-y-2"></div>
+
+            <div id="stat-weak" class="hidden">
+              <div class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Стоит повторить</div>
+              <div id="stat-weak-list" class="flex flex-wrap gap-2"></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       ЭКРАН 2: Пульт дежурного
+       ═══════════════════════════════════════════════════════════ -->
+  <main id="screen-console" class="hidden max-w-[1600px] mx-auto px-6 py-4">
+
+    <!-- Верхняя панель статуса -->
+    <div class="bg-ink-800 border border-ink-600 rounded-lg p-4 mb-4">
+      <div class="grid grid-cols-12 gap-4 items-center">
+
+        <!-- статус -->
+        <div class="col-span-12 md:col-span-2">
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Статус сервера</div>
+          <div id="server-status" class="text-lg font-bold text-red-400 pulse-critical">CRITICAL</div>
+        </div>
+
+        <!-- health bar -->
+        <div class="col-span-12 md:col-span-4">
+          <div class="flex items-center justify-between text-[10px] text-gray-500 uppercase tracking-widest mb-1">
+            <span>Health</span>
+            <span id="health-value" class="font-mono text-gray-300">100%</span>
+          </div>
+          <div class="h-3 bg-ink-700 rounded overflow-hidden">
+            <div id="health-bar" class="health-bar h-full bg-red-500" style="width:100%"></div>
+          </div>
+        </div>
+
+        <!-- таймер -->
+        <div class="col-span-6 md:col-span-2">
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Время в инциденте</div>
+          <div id="timer" class="text-2xl font-mono text-gray-100">00:00</div>
+        </div>
+
+        <!-- метрики CPU / latency -->
+        <div class="col-span-6 md:col-span-2">
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">CPU / Latency</div>
+          <div class="font-mono text-sm">
+            <span id="metric-cpu" class="text-red-400">—%</span>
+            <span class="text-gray-600">/</span>
+            <span id="metric-lat" class="text-red-400">—ms</span>
+          </div>
+        </div>
+
+        <!-- кнопка назад -->
+        <div class="col-span-12 md:col-span-2 flex justify-end">
+          <button id="btn-back" class="btn bg-ink-600 hover:bg-ink-500 text-gray-300 text-sm rounded px-3 py-2">
+            ← К миссиям
+          </button>
+        </div>
+
+        <!-- график -->
+        <div class="col-span-12">
+          <canvas id="metrics-chart" class="w-full h-24 bg-ink-900 rounded border border-ink-600"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Три колонки -->
+    <div class="grid grid-cols-12 gap-4">
+
+      <!-- ЛЕВО: терминал логов -->
+      <section class="col-span-12 lg:col-span-4 bg-ink-800 border border-ink-600 rounded-lg flex flex-col" style="height:calc(100vh - 340px); min-height:420px;">
+        <div class="flex items-center justify-between px-4 py-3 border-b border-ink-600">
+          <div class="flex items-center gap-2">
+            <div class="w-2 h-2 rounded-full bg-red-500"></div>
+            <span class="text-sm font-semibold">Терминал логов</span>
+            <span id="logs-count" class="text-[10px] text-gray-500 font-mono"></span>
+          </div>
+          <button id="btn-deep-logs"
+                  class="btn text-[11px] bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded px-2 py-1">
+            🔍 Запросить глубокие логи (−10% health)
+          </button>
+        </div>
+        <div id="log-terminal" class="flex-1 overflow-y-auto p-3 font-mono text-xs leading-relaxed bg-ink-900"></div>
+      </section>
+
+      <!-- ЦЕНТР: редактор кода -->
+      <section class="col-span-12 lg:col-span-4 bg-ink-800 border border-ink-600 rounded-lg flex flex-col" style="height:calc(100vh - 340px); min-height:420px;">
+        <div class="flex items-center justify-between px-4 py-3 border-b border-ink-600">
+          <span class="text-sm font-semibold">Редактор · <span id="editor-lang" class="text-accent font-mono text-xs">go / sql</span></span>
+          <span id="editor-status" class="text-[10px] text-gray-500 font-mono">edited: 0</span>
+        </div>
+        <div class="flex-1 flex overflow-hidden">
+          <pre id="editor-gutter"
+               class="font-mono text-xs leading-relaxed text-gray-600 bg-ink-900 px-2 py-3 text-right select-none overflow-hidden"
+               style="min-width:44px;"></pre>
+          <textarea id="code-editor" spellcheck="false"
+                    class="editor-textarea flex-1 font-mono text-xs leading-relaxed bg-ink-900 text-gray-100 p-3 resize-none focus:outline-none"
+                    placeholder="// Внеси исправления..."></textarea>
+        </div>
+        <div class="px-4 py-3 border-t border-ink-600 flex gap-2">
+          <button id="btn-submit"
+                  class="btn flex-1 bg-emerald-500 hover:bg-emerald-400 text-ink-900 font-semibold rounded px-4 py-2 text-sm">
+            🚀 Применить патч в прод
+          </button>
+        </div>
+      </section>
+
+      <!-- ПРАВО: чат с ИИ-напарником -->
+      <section class="col-span-12 lg:col-span-4 bg-ink-800 border border-ink-600 rounded-lg flex flex-col" style="height:calc(100vh - 340px); min-height:420px;">
+        <div class="flex items-center justify-between px-4 py-3 border-b border-ink-600">
+          <div class="flex items-center gap-2">
+            <div class="w-2 h-2 rounded-full bg-accent"></div>
+            <span class="text-sm font-semibold">ИИ-Напарник</span>
+          </div>
+          <span id="hints-count" class="text-[10px] text-gray-500 font-mono">hints: 0</span>
+        </div>
+        <div id="chat-messages" class="flex-1 overflow-y-auto p-3 space-y-3 text-sm"></div>
+        <form id="chat-form" class="border-t border-ink-600 p-2 flex gap-2">
+          <input id="chat-input" type="text" placeholder="Опиши гипотезу или задай вопрос..."
+                 class="flex-1 bg-ink-700 border border-ink-500 rounded px-3 py-2 text-sm text-gray-100 focus:outline-none focus:border-accent" />
+          <button type="submit" id="btn-send-hint"
+                  class="btn bg-accent hover:bg-cyan-400 text-ink-900 font-semibold rounded px-3 py-2 text-sm">
+            ➤
+          </button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       Модалка: генерация инцидента
+       ═══════════════════════════════════════════════════════════ -->
+  <div id="modal-generate" class="hidden fixed inset-0 z-50 flex items-center justify-center modal-backdrop">
+    <div class="bg-ink-800 border border-ink-600 rounded-lg p-6 w-full max-w-md mx-4">
+      <h2 class="text-lg font-bold mb-4">✨ Сгенерировать новый инцидент</h2>
+
+      <label class="block text-xs text-gray-500 uppercase tracking-widest mb-1">Тема инцидента</label>
+      <input id="gen-topic" type="text" value="Backend performance"
+             placeholder="например: goroutine leak, slow SQL, SQL injection"
+             class="w-full bg-ink-700 border border-ink-500 rounded px-3 py-2 text-sm text-gray-100 mb-4 focus:outline-none focus:border-accent" />
+
+      <label class="block text-xs text-gray-500 uppercase tracking-widest mb-1">Сложность</label>
+      <select id="gen-difficulty"
+              class="w-full bg-ink-700 border border-ink-500 rounded px-3 py-2 text-sm text-gray-100 mb-4 focus:outline-none focus:border-accent">
+        <option value="Junior">Junior</option>
+        <option value="Middle" selected>Middle</option>
+        <option value="Senior">Senior</option>
+      </select>
+
+      <div class="flex justify-end gap-2 mt-2">
+        <button id="btn-gen-cancel" class="btn bg-ink-600 hover:bg-ink-500 text-gray-300 rounded px-4 py-2 text-sm">Отмена</button>
+        <button id="btn-gen-submit" class="btn bg-accent hover:bg-cyan-400 text-ink-900 font-semibold rounded px-4 py-2 text-sm">Сгенерировать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       Модалка: Post-Mortem
+       ═══════════════════════════════════════════════════════════ -->
+  <div id="modal-postmortem" class="hidden fixed inset-0 z-50 flex items-center justify-center modal-backdrop overflow-y-auto">
+    <div class="bg-ink-800 border border-ink-600 rounded-lg w-full max-w-3xl mx-4 my-8">
+      <div id="pm-header" class="px-6 py-4 border-b border-ink-600 flex items-center justify-between">
+        <div>
+          <div id="pm-title" class="text-xl font-bold">Post-Mortem</div>
+          <div id="pm-subtitle" class="text-xs text-gray-500 mt-1"></div>
+        </div>
+        <div id="pm-score" class="text-3xl font-bold">—</div>
+      </div>
+
+      <div class="p-6 space-y-5 max-h-[70vh] overflow-y-auto">
+        <div>
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Вердикт</div>
+          <div id="pm-verdict" class="text-sm"></div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <div class="text-[10px] text-red-400 uppercase tracking-widest mb-1">Было · сломанный код</div>
+            <pre id="pm-broken" class="bg-ink-900 border border-red-500/30 rounded p-3 text-xs font-mono overflow-x-auto whitespace-pre-wrap"></pre>
+          </div>
+          <div>
+            <div class="text-[10px] text-emerald-400 uppercase tracking-widest mb-1">Стало · эталонный фикс</div>
+            <pre id="pm-reference" class="bg-ink-900 border border-emerald-500/30 rounded p-3 text-xs font-mono overflow-x-auto whitespace-pre-wrap"></pre>
+          </div>
+        </div>
+
+        <div>
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Твой фикс</div>
+          <pre id="pm-user-solution" class="bg-ink-900 border border-ink-500 rounded p-3 text-xs font-mono overflow-x-auto whitespace-pre-wrap"></pre>
+        </div>
+
+        <div>
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Разбор первопричины</div>
+          <div id="pm-explanation" class="text-sm text-gray-300 leading-relaxed"></div>
+        </div>
+
+        <div>
+          <div class="text-[10px] text-gray-500 uppercase tracking-widest mb-1">Уроки</div>
+          <ul id="pm-lessons" class="list-disc pl-5 text-sm text-gray-300 space-y-1"></ul>
+        </div>
+      </div>
+
+      <div class="px-6 py-4 border-t border-ink-600 flex justify-end gap-2">
+        <button id="btn-pm-next" class="btn bg-accent hover:bg-cyan-400 text-ink-900 font-semibold rounded px-5 py-2 text-sm">
+          Следующий инцидент →
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       Toasts
+       ═══════════════════════════════════════════════════════════ -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-[60] space-y-2"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+PORT=8080
+GIN_MODE=debug
+
+
+DB_DSN=host=localhost user=chaos password=chaos dbname=chaos_trainer port=5433 sslmode=disable TimeZone=UTC
+REDIS_ADDR=localhost:6379
+SESSION_TTL_MINUTES=30
+
+KOTAN_API_KEY=kotan_EFiYf-T8Kls7mhjEXF3Dpt0a15J_XJ4fsDgyPyrW8BE
